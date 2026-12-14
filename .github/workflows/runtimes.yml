@@ -1,0 +1,102 @@
+# Builds and publishes static PHP runtimes for phpxe-desktop apps.
+#
+# Who can publish: only this repository's own workflow, with its own short-lived token (GITHUB_TOKEN). It runs on a
+# schedule, by hand (Actions → Run workflow: people with write access only), or when minors.txt / extensions.txt
+# change on main (again: only people who can push). There's no pull_request trigger, so a fork's change can never
+# run here, and the `if` below keeps a fork's own copy of this workflow from publishing anything.
+name: Runtimes
+
+on:
+  schedule:
+    - cron: "17 5 * * 1" # Mondays: a new PHP patch release is built within a week
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build again even when the newest PHP is already published (a new build number)
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: [minors.txt, extensions.txt]
+
+permissions: {}
+
+concurrency:
+  group: runtimes
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'acidtumbleweed/phpxe-runtimes'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      minors: ${{ steps.plan.outputs.minors }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        env:
+          FORCE: ${{ inputs.force && '--force' || '' }}
+        run: echo "minors=$(python3 scripts/runtimes.py plan $FORCE)" >> "$GITHUB_OUTPUT"
+
+  # One clean job per PHP minor and machine: a second build in the same folder picked up leftovers.
+  build:
+    needs: plan
+    if: needs.plan.outputs.minors != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        php: ${{ fromJSON(needs.plan.outputs.minors) }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: static-php-cli
+        run: |
+          curl -fsSL -o spc "https://dl.static-php.dev/static-php-cli/spc-bin/nightly/spc-linux-$(uname -m)"
+          chmod +x spc
+          ./spc --version
+      - name: Build
+        env:
+          PHPV: ${{ matrix.php }}
+        run: |
+          set -euo pipefail
+          exts=$(paste -sd, extensions.txt)
+          # From source only: static-php.dev's pre-built libraries don't always match what its checks expect.
+          ./spc download --with-php="$PHPV" --for-extensions="$exts"
+          ./spc doctor --auto-fix
+          ./spc build "$exts" --build-cli
+          rt=rt && rm -rf "$rt" && mkdir -p "$rt/bin" out
+          cp buildroot/bin/php "$rt/bin/php"
+          "$rt/bin/php" -n -r 'echo json_encode(["version" => PHP_VERSION, "extensions" => array_map("strtolower", get_loaded_extensions()), "kind" => "static", "target" => php_uname("m") . "-linux"], JSON_PRETTY_PRINT), "\n";' > "$rt/runtime.json"
+          cat "$rt/runtime.json"
+          tar -czf "out/php-$PHPV-static-linux-$(uname -m).tar.gz" -C "$rt" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.os }}-${{ matrix.php }}
+          path: out/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the releases and index.json, in this repository only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Releases and index.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/runtimes.py publish out
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.json
+          git commit -m "Runtimes: $(python3 -c 'import json; print(", ".join(sorted({r["php"] + "-b" + str(r["build"]) for r in json.load(open("index.json"))["runtimes"] if r["published"] == __import__("datetime").date.today().isoformat()})))')"
+          git push
