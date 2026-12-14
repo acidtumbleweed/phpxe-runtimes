@@ -62,6 +62,9 @@ jobs:
       - name: Build
         env:
           PHPV: ${{ matrix.php }}
+          # static-php-cli asks GitHub's API where each library's sources are: without a token the runner's shared
+          # limit (60 an hour) runs out. This job's token can only read.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           exts=$(paste -sd, extensions.txt)
