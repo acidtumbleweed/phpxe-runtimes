@@ -5,8 +5,9 @@
                                       prints the PHP minors to build as a JSON list (GitHub Actions matrix): every
                                       minor in minors.txt whose newest PHP (php.net) with this extensions.txt isn't in
                                       index.json yet for every target of that system (default: every target)
-  runtimes.py extensions <target>     the extensions to build for a target, comma-separated (extensions.txt, minus
-                                      the ones Windows doesn't have)
+  runtimes.py extensions <target> [<php>]
+                                      the extensions to build for a target and a PHP version, comma-separated
+                                      (extensions.txt, minus the ones Windows doesn't have for that PHP)
   runtimes.py publish <dir> [--dry]   every php-*.tar.gz in <dir> (each carries runtime.json): one release per PHP
                                       version and build (tag php-<version>-b<n>, never replaced), then index.json
 
@@ -31,6 +32,9 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "acidtumbleweed/phpxe-runtimes")
 TARGETS = ["x86_64-linux", "aarch64-linux", "x86_64-windows"]
 # Extensions PHP itself doesn't have on Windows (static-php-cli can't build them there).
 NOT_ON_WINDOWS = {"pcntl", "posix"}
+# Extensions that build on Windows only from a PHP version on: intl's ICU headers need C++17, which PHP's Windows
+# build files give intl from 8.4 (8.3's nmake ends with "requires compiler flag '/std:c++17'").
+NOT_ON_WINDOWS_BEFORE = {"intl": (8, 4)}
 
 
 def lines(name):
@@ -43,11 +47,17 @@ def os_of(target):
     return target.split("-", 1)[1]
 
 
-def requested_for(target):
-    """The extensions a target's runtime is built with: extensions.txt, minus what the system doesn't have."""
+def requested_for(target, php=None):
+    """
+    The extensions a target's runtime is built with: extensions.txt, minus what the system doesn't have (for that PHP
+    version, "8.3" or "8.3.26"; None = the newest PHP, with everything).
+    """
     exts = lines("extensions.txt")
     if os_of(target) == "windows":
         exts = [e for e in exts if e not in NOT_ON_WINDOWS]
+        if php is not None:
+            v = tuple(int(x) for x in php.split(".")[:2])
+            exts = [e for e in exts if v >= NOT_ON_WINDOWS_BEFORE.get(e, (0, 0))]
     return sorted(exts)
 
 
@@ -83,7 +93,7 @@ def plan(force, system=None):
     out = []
     for minor in lines("minors.txt"):
         latest = newest(minor)
-        have = {r["target"] for r in index["runtimes"] if r["php"] == latest and sorted(r.get("requested", [])) == requested_for(r["target"])}
+        have = {r["target"] for r in index["runtimes"] if r["php"] == latest and sorted(r.get("requested", [])) == requested_for(r["target"], latest)}
         if force or not set(targets) <= have:
             out.append(minor)
         print(f"{minor}: newest {latest}, published for {sorted(have) or 'nothing'}", file=sys.stderr)
@@ -146,7 +156,7 @@ def publish(folder, dry):
                 "kind": info.get("kind") or "static",
                 "target": info["target"],
                 "extensions": sorted(e.lower() for e in info.get("extensions", [])),
-                "requested": requested_for(info["target"]),
+                "requested": requested_for(info["target"], info["version"]),
                 "url": f"https://github.com/{REPO}/releases/download/{tag}/{asset}",
                 "sha256": digest,
                 "size": os.path.getsize(final),
@@ -167,8 +177,8 @@ if __name__ == "__main__":
         if system not in (None, "linux", "windows"):
             raise SystemExit("--os is linux or windows")
         plan("--force" in args, system)
-    elif args[:1] == ["extensions"] and len(args) == 2:
-        print(",".join(requested_for(args[1])))
+    elif args[:1] == ["extensions"] and len(args) in (2, 3):
+        print(",".join(requested_for(args[1], args[2] if len(args) == 3 else None)))
     elif args[:1] == ["publish"] and len(args) >= 2:
         publish(args[1], "--dry" in args)
     else:

@@ -71,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           target="$(uname -m)-linux"
-          exts=$(python3 scripts/runtimes.py extensions "$target")
+          exts=$(python3 scripts/runtimes.py extensions "$target" "$PHPV")
           # From source only: static-php.dev's pre-built libraries don't always match what its checks expect.
           ./spc download --with-php="$PHPV" --for-extensions="$exts"
           ./spc doctor --auto-fix
@@ -114,7 +114,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $target = 'x86_64-windows'
-          $exts = python scripts/runtimes.py extensions $target
+          $exts = python scripts/runtimes.py extensions $target $env:PHPV
           .\spc.exe download --with-php=$env:PHPV --for-extensions="$exts"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\spc.exe doctor --auto-fix

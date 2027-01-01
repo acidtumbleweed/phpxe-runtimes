@@ -2,7 +2,8 @@
 
 Static PHP builds for [phpxe-desktop](https://github.com/acidtumbleweed/phpxe-desktop) apps: one self-contained
 `php` binary per version and machine (Linux x86_64 and aarch64, Windows x86_64), with the extensions in
-[extensions.txt](extensions.txt) compiled in (Windows without `pcntl` and `posix`, which PHP doesn't have there),
+[extensions.txt](extensions.txt) compiled in (Windows without `pcntl` and `posix`, which PHP doesn't have there, and
+without `intl` before PHP 8.4, whose ICU headers need C++17 that 8.3's Windows build files don't ask for),
 built with [static-php-cli](https://github.com/crazywhalecc/static-php-cli).
 
 Apps built with `"build": {"mode": "fetched"}` carry no PHP. When they start, phpxe-desktop uses the newest PHP
