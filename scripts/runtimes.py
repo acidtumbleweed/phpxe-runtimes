@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """The runtimes index: what to build, and publishing what was built. Standard library only.
 
-  runtimes.py plan [--force]          prints the PHP minors to build as a JSON list (GitHub Actions matrix): every
+  runtimes.py plan [--force] [--os linux|windows]
+                                      prints the PHP minors to build as a JSON list (GitHub Actions matrix): every
                                       minor in minors.txt whose newest PHP (php.net) with this extensions.txt isn't in
-                                      index.json yet for every target
+                                      index.json yet for every target of that system (default: every target)
+  runtimes.py extensions <target>     the extensions to build for a target, comma-separated (extensions.txt, minus
+                                      the ones Windows doesn't have)
   runtimes.py publish <dir> [--dry]   every php-*.tar.gz in <dir> (each carries runtime.json): one release per PHP
                                       version and build (tag php-<version>-b<n>, never replaced), then index.json
 
 A published file never changes: apps pin a runtime by its sha256, so a rebuild of the same PHP is a new build number
-with new file names, and the old one stays.
+with new file names, and the old one stays. Targets are named as phpxe-desktop names them: <arch>-<os>
+("x86_64-linux", "aarch64-linux", "x86_64-windows"); the archive holds bin/php (bin/php.exe) and runtime.json.
 """
 
 import datetime
@@ -24,12 +28,27 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INDEX = os.path.join(ROOT, "index.json")
 REPO = os.environ.get("GITHUB_REPOSITORY", "acidtumbleweed/phpxe-runtimes")
-TARGETS = ["x86_64-linux", "aarch64-linux"]
+TARGETS = ["x86_64-linux", "aarch64-linux", "x86_64-windows"]
+# Extensions PHP itself doesn't have on Windows (static-php-cli can't build them there).
+NOT_ON_WINDOWS = {"pcntl", "posix"}
 
 
 def lines(name):
     with open(os.path.join(ROOT, name)) as f:
         return [l.strip() for l in f if l.strip() and not l.startswith("#")]
+
+
+def os_of(target):
+    """"linux" or "windows" from "x86_64-linux"."""
+    return target.split("-", 1)[1]
+
+
+def requested_for(target):
+    """The extensions a target's runtime is built with: extensions.txt, minus what the system doesn't have."""
+    exts = lines("extensions.txt")
+    if os_of(target) == "windows":
+        exts = [e for e in exts if e not in NOT_ON_WINDOWS]
+    return sorted(exts)
 
 
 def load_index():
@@ -58,14 +77,14 @@ def newest(minor):
         return json.load(r)["version"]
 
 
-def plan(force):
+def plan(force, system=None):
     index = load_index()
-    wanted = sorted(lines("extensions.txt"))
+    targets = [t for t in TARGETS if system is None or os_of(t) == system]
     out = []
     for minor in lines("minors.txt"):
         latest = newest(minor)
-        have = {r["target"] for r in index["runtimes"] if r["php"] == latest and sorted(r.get("requested", [])) == wanted}
-        if force or not set(TARGETS) <= have:
+        have = {r["target"] for r in index["runtimes"] if r["php"] == latest and sorted(r.get("requested", [])) == requested_for(r["target"])}
+        if force or not set(targets) <= have:
             out.append(minor)
         print(f"{minor}: newest {latest}, published for {sorted(have) or 'nothing'}", file=sys.stderr)
     print(json.dumps(out))
@@ -95,7 +114,6 @@ def gh(*args):
 
 def publish(folder, dry):
     index = load_index()
-    requested = sorted(lines("extensions.txt"))
     found = {}
     for name in sorted(os.listdir(folder)):
         if name.startswith("php-") and name.endswith(".tar.gz"):
@@ -111,7 +129,7 @@ def publish(folder, dry):
         assets, entries = [], []
         for path, info in files:
             arch = info["target"].split("-")[0]
-            asset = f"php-{php}-b{build}-{info.get('kind') or 'static'}-linux-{arch}.tar.gz"
+            asset = f"php-{php}-b{build}-{info.get('kind') or 'static'}-{os_of(info['target'])}-{arch}.tar.gz"
             final = os.path.join(folder, asset)
             if path != final:
                 os.replace(path, final)
@@ -126,7 +144,7 @@ def publish(folder, dry):
                 "kind": info.get("kind") or "static",
                 "target": info["target"],
                 "extensions": sorted(e.lower() for e in info.get("extensions", [])),
-                "requested": requested,
+                "requested": requested_for(info["target"]),
                 "url": f"https://github.com/{REPO}/releases/download/{tag}/{asset}",
                 "sha256": digest,
                 "size": os.path.getsize(final),
@@ -143,7 +161,12 @@ def publish(folder, dry):
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args[:1] == ["plan"]:
-        plan("--force" in args)
+        system = args[args.index("--os") + 1] if "--os" in args else None
+        if system not in (None, "linux", "windows"):
+            raise SystemExit("--os is linux or windows")
+        plan("--force" in args, system)
+    elif args[:1] == ["extensions"] and len(args) == 2:
+        print(",".join(requested_for(args[1])))
     elif args[:1] == ["publish"] and len(args) >= 2:
         publish(args[1], "--dry" in args)
     else:

@@ -33,12 +33,15 @@ jobs:
       contents: read
     outputs:
       minors: ${{ steps.plan.outputs.minors }}
+      windows: ${{ steps.plan.outputs.windows }}
     steps:
       - uses: actions/checkout@v4
       - id: plan
         env:
           FORCE: ${{ inputs.force && '--force' || '' }}
-        run: echo "minors=$(python3 scripts/runtimes.py plan $FORCE)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "minors=$(python3 scripts/runtimes.py plan $FORCE --os linux)" >> "$GITHUB_OUTPUT"
+          echo "windows=$(python3 scripts/runtimes.py plan $FORCE --os windows)" >> "$GITHUB_OUTPUT"
 
   # One clean job per PHP minor and machine: a second build in the same folder picked up leftovers.
   build:
@@ -67,23 +70,70 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          exts=$(paste -sd, extensions.txt)
+          target="$(uname -m)-linux"
+          exts=$(python3 scripts/runtimes.py extensions "$target")
           # From source only: static-php.dev's pre-built libraries don't always match what its checks expect.
           ./spc download --with-php="$PHPV" --for-extensions="$exts"
           ./spc doctor --auto-fix
           ./spc build "$exts" --build-cli
           rt=rt && rm -rf "$rt" && mkdir -p "$rt/bin" out
           cp buildroot/bin/php "$rt/bin/php"
-          "$rt/bin/php" -n -r 'echo json_encode(["version" => PHP_VERSION, "extensions" => array_map("strtolower", get_loaded_extensions()), "kind" => "static", "target" => php_uname("m") . "-linux"], JSON_PRETTY_PRINT), "\n";' > "$rt/runtime.json"
-          cat "$rt/runtime.json"
-          tar -czf "out/php-$PHPV-static-linux-$(uname -m).tar.gz" -C "$rt" .
+          "$rt/bin/php" -n scripts/runtime-json.php "$target" "$rt/runtime.json"
+          tar -czf "out/php-$PHPV-static-$target.tar.gz" -C "$rt" .
       - uses: actions/upload-artifact@v4
         with:
           name: runtime-${{ matrix.os }}-${{ matrix.php }}
           path: out/*
 
+  # Windows: the same static-php-cli, with Visual Studio's compiler (windows-latest has it, with Git, CMake, perl and
+  # nasm; doctor installs php-sdk-binary-tools). pcntl and posix don't exist on Windows (runtimes.py leaves them out).
+  build-windows:
+    needs: plan
+    if: needs.plan.outputs.windows != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ${{ fromJSON(needs.plan.outputs.windows) }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: static-php-cli
+        shell: pwsh
+        run: |
+          curl.exe -fsSL -o spc.exe https://dl.static-php.dev/static-php-cli/spc-bin/nightly/spc-windows-x64.exe
+          .\spc.exe --version
+      - name: Build
+        shell: pwsh
+        env:
+          PHPV: ${{ matrix.php }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = 'x86_64-windows'
+          $exts = python scripts/runtimes.py extensions $target
+          .\spc.exe download --with-php=$env:PHPV --for-extensions="$exts"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\spc.exe doctor --auto-fix
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\spc.exe build "$exts" --build-cli
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path rt\bin, out | Out-Null
+          Copy-Item buildroot\bin\php.exe rt\bin\php.exe
+          & rt\bin\php.exe -n scripts\runtime-json.php $target rt\runtime.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tar -czf "out\php-$env:PHPV-static-$target.tar.gz" -C rt .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-windows-${{ matrix.php }}
+          path: out/*
+
   publish:
-    needs: build
+    needs: [build, build-windows]
+    # Whatever was built is published, even when the other system's build failed (or had nothing to do).
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build-windows.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write # the releases and index.json, in this repository only
