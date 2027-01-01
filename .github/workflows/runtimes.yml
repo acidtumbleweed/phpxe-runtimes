@@ -119,7 +119,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\spc.exe doctor --auto-fix
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\spc.exe build "$exts" --build-cli
+          # --debug: the compiler's own output in this log (nmake's errors otherwise only reach log\spc.shell.log)
+          .\spc.exe build "$exts" --build-cli --debug
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path rt\bin, out | Out-Null
           Copy-Item buildroot\bin\php.exe rt\bin\php.exe
@@ -131,11 +132,19 @@ jobs:
         with:
           name: runtime-windows-${{ matrix.php }}
           path: out/*
+      - name: static-php-cli's logs of a failed build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-windows-${{ matrix.php }}
+          path: log/
+          if-no-files-found: ignore
 
   publish:
     needs: [build, build-windows]
-    # Whatever was built is published, even when the other system's build failed (or had nothing to do).
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build-windows.result == 'success') }}
+    # Whatever was built is published, even when another build failed (or had nothing to do): a matrix job counts as
+    # failed when one of its PHP versions did, so "failure" here still means the other versions' files are waiting.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (contains(fromJSON('["success", "failure"]'), needs.build.result) || contains(fromJSON('["success", "failure"]'), needs.build-windows.result)) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write # the releases and index.json, in this repository only
@@ -150,6 +159,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/runtimes.py publish out
+          if git diff --quiet index.json; then echo "Nothing new to publish."; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add index.json

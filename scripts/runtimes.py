@@ -115,13 +115,15 @@ def gh(*args):
 def publish(folder, dry):
     index = load_index()
     found = {}
-    for name in sorted(os.listdir(folder)):
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if name.startswith("php-") and name.endswith(".tar.gz"):
             path = os.path.join(folder, name)
             info = runtime_json(path)
             found.setdefault(info["version"], []).append((path, info))
     if not found:
-        raise SystemExit(f"nothing to publish in {folder}")
+        # Every build failed (or the folder never came): the run says so; nothing for this step to do.
+        print(f"Nothing to publish in {folder}.")
+        return
     today = datetime.date.today().isoformat()
     for php, files in sorted(found.items()):
         build = 1 + max([r["build"] for r in index["runtimes"] if r["php"] == php] or [0])
