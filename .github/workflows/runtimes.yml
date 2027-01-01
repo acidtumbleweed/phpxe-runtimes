@@ -85,8 +85,10 @@ jobs:
           name: runtime-${{ matrix.os }}-${{ matrix.php }}
           path: out/*
 
-  # Windows: the same static-php-cli, with Visual Studio's compiler (windows-latest has it, with Git, CMake, perl and
-  # nasm; doctor installs php-sdk-binary-tools). pcntl and posix don't exist on Windows (runtimes.py leaves them out).
+  # Windows: the same static-php-cli, with Visual Studio 2022's compiler. static-php-cli looks for VS 2019/2022 at
+  # their fixed paths, and windows-latest (windows-2025) now carries Visual Studio 2026 only, so this runs on
+  # windows-2022 (VS 2022 Enterprise, Git, CMake, perl and nasm; doctor installs php-sdk-binary-tools). pcntl and posix
+  # don't exist on Windows (runtimes.py leaves them out).
   build-windows:
     needs: plan
     if: needs.plan.outputs.windows != '[]'
@@ -94,7 +96,7 @@ jobs:
       fail-fast: false
       matrix:
         php: ${{ fromJSON(needs.plan.outputs.windows) }}
-    runs-on: windows-latest
+    runs-on: windows-2022
     permissions:
       contents: read
     steps:
