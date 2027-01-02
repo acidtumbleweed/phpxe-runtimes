@@ -4,7 +4,10 @@ Static PHP builds for [phpxe-desktop](https://github.com/acidtumbleweed/phpxe-de
 `php` binary per version and machine (Linux x86_64 and aarch64, Windows x86_64), with the extensions in
 [extensions.txt](extensions.txt) compiled in (Windows without `pcntl` and `posix`, which PHP doesn't have there, and
 without `intl` before PHP 8.4, whose ICU headers need C++17 that 8.3's Windows build files don't ask for),
-built with [static-php-cli](https://github.com/crazywhalecc/static-php-cli).
+built with [static-php-cli](https://github.com/crazywhalecc/static-php-cli), plus the libraries in
+[libs.txt](libs.txt): `gd` reads and writes JPEG and WebP and draws text only with them (runtimes up to build 2 of
+8.3.38 and 8.4.29 had PNG and GIF only). A build that can't write a JPEG and read it back isn't published
+(`scripts/check-runtime.php`).
 
 Apps built with `"build": {"mode": "fetched"}` carry no PHP. When they start, phpxe-desktop uses the newest PHP
 already on the computer that fits the app (version and extensions); only when none does, it downloads the one the

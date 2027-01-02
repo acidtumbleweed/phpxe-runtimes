@@ -1,0 +1,5 @@
+# Libraries compiled in besides the ones the extensions need: static-php-cli only adds an extension's optional
+# libraries when asked, and gd without these reads and writes PNG and GIF only (no JPEG: photo apps showed nothing).
+libjpeg
+libwebp
+freetype

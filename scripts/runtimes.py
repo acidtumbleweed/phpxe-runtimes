@@ -8,6 +8,7 @@
   runtimes.py extensions <target> [<php>]
                                       the extensions to build for a target and a PHP version, comma-separated
                                       (extensions.txt, minus the ones Windows doesn't have for that PHP)
+  runtimes.py libs                    the extra libraries to compile in, comma-separated (libs.txt)
   runtimes.py publish <dir> [--dry]   every php-*.tar.gz in <dir> (each carries runtime.json): one release per PHP
                                       version and build (tag php-<version>-b<n>, never replaced), then index.json
 
@@ -61,6 +62,11 @@ def requested_for(target, php=None):
     return sorted(exts)
 
 
+def libs():
+    """The extra libraries every runtime is built with (libs.txt), sorted."""
+    return sorted(lines("libs.txt"))
+
+
 def load_index():
     try:
         with open(INDEX) as f:
@@ -93,7 +99,9 @@ def plan(force, system=None):
     out = []
     for minor in lines("minors.txt"):
         latest = newest(minor)
-        have = {r["target"] for r in index["runtimes"] if r["php"] == latest and sorted(r.get("requested", [])) == requested_for(r["target"], latest)}
+        # A runtime counts when it was built with today's extensions and today's libraries (older ones record none).
+        have = {r["target"] for r in index["runtimes"] if r["php"] == latest
+                and sorted(r.get("requested", [])) == requested_for(r["target"], latest) and sorted(r.get("libs", [])) == libs()}
         if force or not set(targets) <= have:
             out.append(minor)
         print(f"{minor}: newest {latest}, published for {sorted(have) or 'nothing'}", file=sys.stderr)
@@ -157,6 +165,7 @@ def publish(folder, dry):
                 "target": info["target"],
                 "extensions": sorted(e.lower() for e in info.get("extensions", [])),
                 "requested": requested_for(info["target"], info["version"]),
+                "libs": libs(),
                 "url": f"https://github.com/{REPO}/releases/download/{tag}/{asset}",
                 "sha256": digest,
                 "size": os.path.getsize(final),
@@ -179,6 +188,8 @@ if __name__ == "__main__":
         plan("--force" in args, system)
     elif args[:1] == ["extensions"] and len(args) in (2, 3):
         print(",".join(requested_for(args[1], args[2] if len(args) == 3 else None)))
+    elif args == ["libs"]:
+        print(",".join(libs()))
     elif args[:1] == ["publish"] and len(args) >= 2:
         publish(args[1], "--dry" in args)
     else:

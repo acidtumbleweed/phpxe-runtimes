@@ -73,11 +73,14 @@ jobs:
           target="$(uname -m)-linux"
           exts=$(python3 scripts/runtimes.py extensions "$target" "$PHPV")
           # From source only: static-php.dev's pre-built libraries don't always match what its checks expect.
-          ./spc download --with-php="$PHPV" --for-extensions="$exts"
+          # libs.txt: libraries an extension only uses when asked (gd's JPEG, WebP and FreeType).
+          libs=$(python3 scripts/runtimes.py libs)
+          ./spc download --with-php="$PHPV" --for-extensions="$exts" --for-libs="$libs"
           ./spc doctor --auto-fix
-          ./spc build "$exts" --build-cli
+          ./spc build "$exts" --build-cli --with-libs="$libs"
           rt=rt && rm -rf "$rt" && mkdir -p "$rt/bin" out
           cp buildroot/bin/php "$rt/bin/php"
+          "$rt/bin/php" -n scripts/check-runtime.php
           "$rt/bin/php" -n scripts/runtime-json.php "$target" "$rt/runtime.json"
           tar -czf "out/php-$PHPV-static-$target.tar.gz" -C "$rt" .
       - uses: actions/upload-artifact@v4
@@ -115,15 +118,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $target = 'x86_64-windows'
           $exts = python scripts/runtimes.py extensions $target $env:PHPV
-          .\spc.exe download --with-php=$env:PHPV --for-extensions="$exts"
+          $libs = python scripts/runtimes.py libs
+          .\spc.exe download --with-php=$env:PHPV --for-extensions="$exts" --for-libs="$libs"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\spc.exe doctor --auto-fix
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # --debug: the compiler's own output in this log (nmake's errors otherwise only reach log\spc.shell.log)
-          .\spc.exe build "$exts" --build-cli --debug
+          .\spc.exe build "$exts" --build-cli --debug --with-libs="$libs"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path rt\bin, out | Out-Null
           Copy-Item buildroot\bin\php.exe rt\bin\php.exe
+          & rt\bin\php.exe -n scripts\check-runtime.php
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & rt\bin\php.exe -n scripts\runtime-json.php $target rt\runtime.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           tar -czf "out\php-$env:PHPV-static-$target.tar.gz" -C rt .
